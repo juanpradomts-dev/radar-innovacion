@@ -406,6 +406,13 @@ dialog.detalle[open]::backdrop{animation:fondo .34s ease-out}
 .lista-sen .noticia .img{width:60px;height:60px}
 .lista-sen{display:grid;grid-template-columns:1fr}
 .det-region{font-size:14px;font-weight:700;color:var(--tinta-2);margin:12px 0 0;font-family:var(--f-txt)}
+.entrada-radar{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.entrada-radar .buscar{flex:1 1 240px;max-width:560px;margin:0}
+.entrada-radar input{min-height:44px}
+.entrada-radar button,.guardar-ficha{border:1px solid currentColor;border-radius:10px;min-height:44px;padding:6px 11px;background:transparent;color:inherit;font:inherit;font-weight:800;cursor:pointer}
+.entrada-radar button[aria-pressed="true"],.guardar-ficha[aria-pressed="true"]{background:#fff0e5;color:#783000;border-color:#f56200}
+.entrada-radar :is(input,button):focus-visible,.guardar-ficha:focus-visible{outline:2px solid #ffac76;outline-offset:2px}
+.guardar-ficha{color:var(--azul);margin:0 8px}
 </style>
 </head>
 <body>
@@ -442,6 +449,13 @@ dialog.detalle[open]::backdrop{animation:fondo .34s ease-out}
       <a href="#radar" class="solo-ancho-nav">Radar</a><a href="#decidir">Para decidir</a><a href="#lo-ultimo">Lo último</a><a href="#todas">Todas<span class="solo-ancho"> las tendencias</span></a><a href="#como-se-mide" id="ir-metodo"><span class="solo-ancho">Cómo se mide</span><span class="solo-movil">Método</span></a>
     </nav>
     <p class="estado" id="estado"><span class="luz" aria-hidden="true"></span><span id="estado-txt">Cargando…</span></p>
+    <div class="entrada-radar" role="search" aria-label="Buscar y filtrar tendencias">
+      <label class="buscar"><span class="sr">Buscar tendencia</span>
+        <svg class="icono" aria-hidden="true"><use href="#i-buscar"/></svg>
+        <input id="q" type="search" placeholder="Buscar tendencias, por ejemplo, robótica" autocomplete="off">
+      </label>
+      <button id="ver-guardados" type="button" aria-pressed="false">Guardados <span id="cuenta-guardados">0</span></button>
+    </div>
   </div>
 </header>
 
@@ -452,10 +466,6 @@ dialog.detalle[open]::backdrop{animation:fondo .34s ease-out}
       <label class="campo-carrera"><span>¿Qué estudias?</span><select id="carrera"><option value="">Todas las carreras</option></select></label>
       <details class="mas-filtros" id="mas-filtros" open>
         <summary>Más filtros: sector, área, familia<svg class="icono" aria-hidden="true"><use href="#i-abajo"/></svg></summary>
-        <label class="buscar"><span class="sr">Buscar una tendencia</span>
-          <svg class="icono" aria-hidden="true"><use href="#i-buscar"/></svg>
-          <input id="q" type="search" placeholder="Buscar: robots, IA…" autocomplete="off">
-        </label>
         <div id="grupos"></div>
       </details>
       <div class="resumen-filtro"><span id="cuenta-filtro" aria-live="polite"></span><button class="btn-txt oculto" id="limpiar" type="button">Quitar filtros</button></div>
@@ -604,6 +614,7 @@ dialog.detalle[open]::backdrop{animation:fondo .34s ease-out}
       <button class="icono-btn" id="det-ant" type="button" aria-label="Tendencia anterior"><svg class="icono" aria-hidden="true"><use href="#i-izq"/></svg></button>
       <button class="icono-btn" id="det-sig" type="button" aria-label="Tendencia siguiente"><svg class="icono" aria-hidden="true"><use href="#i-der"/></svg></button>
       <span class="espacio"></span>
+      <button class="guardar-ficha" id="guardar-ficha" type="button" aria-pressed="false">Guardar</button>
       <button class="icono-btn" id="det-compartir" type="button" aria-label="Copiar enlace a esta tendencia"><svg class="icono" aria-hidden="true"><use href="#i-enlace"/></svg></button>
       <button class="icono-btn" id="det-cerrar" type="button" aria-label="Cerrar"><svg class="icono" aria-hidden="true"><use href="#i-cerrar"/></svg></button>
     </div>
@@ -626,7 +637,13 @@ const COLOR = {soc:"#F56200", tec:"#2557A8"};
 const REG_NOMBRE = {pe:"Perú", la:"Latinoamérica", mu:"Mundo"};
 const $ = s => document.querySelector(s);
 const T = Object.fromEntries(D.tendencias.map(t => [t.id, t]));
-const filtros = {carrera:"", foco:null, familia:null, sector:null, q:""};
+const filtros = {carrera:"", foco:null, familia:null, sector:null, q:"", guardados:false};
+const CLAVE_GUARDADOS = "radar-innovacion-guardados";
+let guardados = new Set();
+try {
+  const datos = JSON.parse(localStorage.getItem(CLAVE_GUARDADOS));
+  if (Array.isArray(datos)) guardados = new Set(datos.filter(id => Object.hasOwn(T, id)));
+} catch {}
 const orden = {col:"accion", dir:1};
 let tipoNoticia = "todo", abierta = null, ordenRadar = [], ultimaVista = "";
 const limiteRegion = {pe:6, la:6, mu:9};
@@ -671,6 +688,7 @@ function porcentajes(valores){
   return base;
 }
 function coincide(t, ignorar){
+  if (filtros.guardados && !guardados.has(t.id)) return false;
   if (ignorar !== "carrera" && filtros.carrera && !t.carreras.includes(filtros.carrera)) return false;
   if (ignorar !== "foco" && filtros.foco && !t.focos.includes(filtros.foco)) return false;
   if (ignorar !== "familia" && filtros.familia && t.familia !== filtros.familia) return false;
@@ -681,7 +699,7 @@ function coincide(t, ignorar){
   }
   return true;
 }
-const hayFiltro = () => !!(filtros.carrera || filtros.foco || filtros.familia || filtros.sector || filtros.q);
+const hayFiltro = () => !!(filtros.carrera || filtros.foco || filtros.familia || filtros.sector || filtros.q || filtros.guardados);
 const visibles = () => D.tendencias.filter(t => coincide(t));
 function el(tag, attrs = {}, padre){
   const e = document.createElementNS(NS, tag);
@@ -1062,13 +1080,25 @@ function dibujarFiltros(){
   }
   let tmr;
   $("#q").addEventListener("input", e => { clearTimeout(tmr); tmr = setTimeout(() => { filtros.q = sinTildes(e.target.value.trim()); aplicarFiltros(); }, 120); });
-  $("#limpiar").addEventListener("click", () => { filtros.foco = filtros.familia = filtros.sector = null; filtros.carrera = ""; filtros.q = ""; $("#q").value = ""; $("#carrera").value = ""; aplicarFiltros(); });
+  $("#limpiar").addEventListener("click", () => {
+    clearTimeout(tmr);
+    Object.assign(filtros, {carrera:"", foco:null, familia:null, sector:null, q:"", guardados:false});
+    $("#q").value = $("#carrera").value = "";
+    aplicarFiltros();
+  });
+  $("#ver-guardados").addEventListener("click", () => {
+    filtros.guardados = !filtros.guardados;
+    aplicarFiltros();
+    if (filtros.guardados) $("#todas").scrollIntoView({block:"start"});
+  });
   // en el celular los filtros extra empiezan plegados, encima del radar
   const mas = $("#mas-filtros"), mq = matchMedia("(max-width:860px)");
   const sync = () => { mas.open = !mq.matches; };
   sync(); mq.addEventListener("change", sync);
 }
 function aplicarFiltros(){
+  $("#ver-guardados").setAttribute("aria-pressed", filtros.guardados);
+  $("#cuenta-guardados").textContent = guardados.size;
   // el número de cada opción es lo que se verá al elegirla, con los demás filtros como están
   for (const o of $("#carrera").options){
     if (!o.value) continue;
@@ -1104,6 +1134,7 @@ function aplicarFiltros(){
   }
   ultimaVista = claveVis;
   dibujarEmpieza(vis);
+  dibujarImpulso(vis);
   $("#cuenta-filtro").textContent = hayFiltro() ? `Mostrando ${vis.length} de ${D.tendencias.length}` : `${D.tendencias.length} tendencias`;
   $("#limpiar").classList.toggle("oculto", !hayFiltro());
   limiteRegion.pe = 6; limiteRegion.la = 6; limiteRegion.mu = 9;
@@ -1135,6 +1166,7 @@ function textoFiltros(){
   if (filtros.foco) partes.push(D.catalogo.focos[filtros.foco]);
   if (filtros.familia) partes.push(D.catalogo.familias[filtros.familia].nombre);
   if (filtros.q) partes.push(`«${filtros.q}»`);
+  if (filtros.guardados) partes.push("guardadas");
   return partes.join(" · ");
 }
 
@@ -1148,10 +1180,16 @@ function filaTendencia(t, extra){
   enlazar(b, t.id);
   return li;
 }
-function dibujarLateral(){
-  const top = [...D.tendencias].filter(t => t.impulso != null).sort((a, b) => b.impulso - a.impulso).slice(0, 6);
+function dibujarImpulso(vis){
+  const top = vis.filter(t => t.impulso != null).sort((a, b) => b.impulso - a.impulso).slice(0, 6);
   const c = $("#top-impulso"); c.innerHTML = "";
-  for (const t of top) c.appendChild(filaTendencia(t, `${t.n7} ${t.n7 === 1 ? "noticia" : "noticias"} esta semana`));
+  if (!top.length) c.innerHTML = '<li class="vacio">Sin tendencias con impulso medido en esta selección.</li>';
+  for (const t of top) {
+    const local = t.pe30 ? ` · ${t.pe30} en Perú en 30 días` : "";
+    c.appendChild(filaTendencia(t, `${t.n7} ${t.n7 === 1 ? "noticia" : "noticias"} esta semana${local}`));
+  }
+}
+function dibujarLateral(){
   const cam = D.cambios || {};
   const grupos = [["acelera","Acelera", x => `+${x.delta} de impulso`], ["enfria","Se enfría", x => `${x.delta} de impulso`],
                   ["acerca","Se acerca", x => `${String(x.delta).replace(".", ",")} años`], ["aleja","Se aleja", x => `+${String(x.delta).replace(".", ",")} años`]];
@@ -1410,7 +1448,12 @@ function dibujarTabla(){
   $("#todas-sub").textContent = (filtro ? `${lst.length} de ${D.tendencias.length} tendencias con tu selección (${filtro}). ` :
     `${D.tendencias.length} tendencias: ${D.tendencias.filter(t => t.mitad === "tec").length} de tecnología y ${D.tendencias.filter(t => t.mitad === "soc").length} de sociedad y negocio. `) +
     "Toca una fila para abrir su ficha; toca un encabezado para ordenar.";
-  if (!lst.length){ tb.innerHTML = `<tr><td colspan="${COLUMNAS.length}"><div class="vacio">Ninguna tendencia coincide. <button class="btn-txt" type="button" id="tabla-limpiar">Quitar filtros</button></div></td></tr>`; $("#tabla-limpiar").addEventListener("click", () => $("#limpiar").click()); return; }
+  if (!lst.length){
+    const mensaje = filtros.guardados && !guardados.size ? "Todavía no guardaste tendencias. Abre una ficha y pulsa Guardar." : "Ninguna tendencia coincide.";
+    tb.innerHTML = `<tr><td colspan="${COLUMNAS.length}"><div class="vacio">${mensaje} <button class="btn-txt" type="button" id="tabla-limpiar">Quitar filtros</button></div></td></tr>`;
+    $("#tabla-limpiar").addEventListener("click", () => $("#limpiar").click());
+    return;
+  }
   for (const t of lst){
     const tr = document.createElement("tr");
     tr.innerHTML = `<td><span class="t-nom"><span class="bola ${t.mitad}"></span><span><button type="button">${esc(t.nombre)}</button><span class="t-fam">${esc(D.catalogo.familias[t.familia].nombre)}</span></span></span></td>` +
@@ -1476,6 +1519,7 @@ const mesTxt = ym => { const [y, m] = ym.split("-"); return new Date(+y, +m - 1,
 function abrir(id, desdeHash){
   const t = T[id]; if (!t) return;
   abierta = id;
+  actualizarGuardadoFicha();
   ocultarGlobo();
   document.querySelectorAll(".nodo").forEach(n => n.classList.toggle("activo", n.dataset.id === id));
   const col = COLOR[t.mitad];
@@ -1576,6 +1620,12 @@ function abrir(id, desdeHash){
   if (!desdeHash) history.replaceState(null, "", "#t=" + id);
 }
 function cerrar(){ const dlg = $("#detalle"); if (dlg.open) dlg.close(); }
+function actualizarGuardadoFicha(){
+  const guardada = guardados.has(abierta);
+  const b = $("#guardar-ficha");
+  b.textContent = guardada ? "Guardada" : "Guardar";
+  b.setAttribute("aria-pressed", guardada);
+}
 function vecina(paso){
   const base = (visibles().length ? visibles() : [...D.tendencias]).sort((a, b) => (b.impulso ?? -1) - (a.impulso ?? -1));
   const i = base.findIndex(t => t.id === abierta);
@@ -1586,10 +1636,17 @@ function vecina(paso){
 function prepararDetalle(){
   const dlg = $("#detalle");
   $("#det-cerrar").addEventListener("click", cerrar);
+  $("#guardar-ficha").addEventListener("click", () => {
+    if (guardados.has(abierta)) guardados.delete(abierta);
+    else guardados.add(abierta);
+    try { localStorage.setItem(CLAVE_GUARDADOS, JSON.stringify([...guardados])); } catch {}
+    actualizarGuardadoFicha();
+    aplicarFiltros();
+  });
   $("#det-ant").addEventListener("click", () => vecina(-1));
   $("#det-sig").addEventListener("click", () => vecina(1));
   $("#det-compartir").addEventListener("click", async () => {
-    const url = location.href.split("#")[0] + "#t=" + abierta;
+    const url = new URL("#t=" + abierta, document.querySelector('link[rel="canonical"]').href).href;
     const b = $("#det-compartir");
     try {
       if (navigator.share && matchMedia("(pointer:coarse)").matches) await navigator.share({title:T[abierta].nombre, url});

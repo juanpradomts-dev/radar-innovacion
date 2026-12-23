@@ -8,13 +8,13 @@ Punto de entrada para retomar. Actualizado: 2026-12-23, America/Lima. Qué es y 
 - **En GitHub desde el 23-dic-2026, con el sí de JP:** fechas falsas de Bing y permiso mal dado cuando falla `robots.txt`. 56 de 56 pruebas. Detalle en «Cambio del 22-dic-2026».
 - **Publicación con segundo intento:** ya está en GitHub desde el 23-dic (`42b21e9`). Es el mismo arreglo del Radar de Startups.
 - **Aplicación de escritorio** (acceso directo «Radar de Innovación»): usa la `plantilla.html` de esta PC y los datos publicados. Sin internet usa `site/datos.json`, renovado el 23-dic.
-- **Sin decidir:** `plantilla.html` tiene en esta PC un cambio sin guardar, del 4-dic (buscador y «Guardados»). La aplicación de escritorio ya lo usa: no revertirlo. Falta que JP decida si se publica en la web.
+- **Buscador arriba y «Guardados» en la web (23-dic-2026, con el sí de JP):** es el cambio de `plantilla.html` del 4-dic, hecho para la aplicación de escritorio. Además, «Con más impulso» sigue los filtros. Recorrido completo en 1340 y 375 px, sin errores. Lo guardado queda solo en ese navegador: no pasa a la aplicación ni a otros equipos.
 
 ## Cómo retomar
 
 1. `python -m unittest test_radar`
 2. Para una corrida real, copia la carpeta a otro lugar y corre `python radar.py` allí. La corrida escribe en `datos/`, que es del robot.
-3. Para subir un cambio: `git pull --ff-only`, luego `git add` solo de tus archivos, commit y `git push`. El robot vuelve a publicar solo. `git pull --rebase` se niega mientras `plantilla.html` siga sin guardar.
+3. Para subir un cambio: `git pull --ff-only`, luego `git add` solo de tus archivos, commit y `git push`. El robot vuelve a publicar solo.
 
 ## Cambio del 22-dic-2026: fechas y permisos
 
@@ -88,6 +88,5 @@ Entre las notas sin fecha en la dirección había 1 falsa de 829, por 5 días. P
 
 ## Pendientes
 
-- JP: si el cambio de `plantilla.html` se publica también en la web.
 - Feeds caídos en el robot al 22-dic: Andina (404, desde el 11-dic), Semana Económica (403, desde el 20-dic), The Robot Report (403) y Singularity Hub (desde ese día responde comprimido en gzip y el radar no lo descomprime).
 - El Comercio tiene dos feeds y el radar puede pedirlos a la vez. Ya era así; para que haya una sola petición por dominio habría que leerlos uno tras otro.
