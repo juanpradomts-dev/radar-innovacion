@@ -7,6 +7,7 @@ Punto de entrada para retomar. Actualizado: 2026-12-23, America/Lima. Qué es y 
 - **En línea:** https://juanpradomts-dev.github.io/radar-innovacion/. El robot de GitHub lo actualiza cada 3 h.
 - **En GitHub desde el 23-dic-2026, con el sí de JP:** fechas falsas de Bing y permiso mal dado cuando falla `robots.txt`. 56 de 56 pruebas. Detalle en «Cambio del 22-dic-2026».
 - **Publicación con segundo intento:** ya está en GitHub desde el 23-dic (`42b21e9`). Es el mismo arreglo del Radar de Startups.
+- **Aplicación de escritorio** (acceso directo «Radar de Innovación»): usa la `plantilla.html` de esta PC y los datos publicados. Sin internet usa `site/datos.json`, renovado el 23-dic.
 - **Sin decidir:** `plantilla.html` tiene en esta PC un cambio sin guardar, del 4-dic (buscador y «Guardados»). La aplicación de escritorio ya lo usa: no revertirlo. Falta que JP decida si se publica en la web.
 
 ## Cómo retomar
@@ -71,9 +72,11 @@ Entre las notas sin fecha en la dirección había 1 falsa de 829, por 5 días. P
 - Tres notas de feeds estaban guardadas con la etiqueta de Bing: quedan 8 h adelantadas hasta que venzan, en 45 días como máximo.
 - Si Bing arregla su reloj, sus notas quedarán hasta 8 h adelantadas (nunca en el futuro). Se corrige quitando `_de_pacifico_a_utc` de `fuentes.py`.
 
-**Al subirlo, mirar la primera corrida**
+**Primera corrida en GitHub (23-dic, 00:18 en Lima)**
 
-Si una fuente nueva aparece en «Con problemas ahora» y el registro dice «robots.txt no respondió», el radar dejó de leerla a propósito. Desde esta PC pasa con McKinsey Insights; en GitHub todavía no se sabe.
+- Publicó bien, en 212 s. De las 891 notas de Bing guardadas, 169 traen la fecha en su dirección y 722 quedan «sin comprobar». Ninguna es más nueva que su propia dirección.
+- McKinsey Insights dejó de leerse: su `robots.txt` tampoco responde a GitHub. Aportaba 2 de 1.388 notas guardadas. Si vuelve a responder, el radar la leerá otra vez sin tocar nada.
+- Si otra fuente aparece en «Con problemas ahora» y el registro dice «robots.txt no respondió», el radar dejó de leerla a propósito.
 
 ## Reglas del proyecto
 
