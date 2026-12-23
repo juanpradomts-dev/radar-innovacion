@@ -32,6 +32,8 @@ Un radar al estilo del *Logistics Trend Radar* de DHL, pero que **se actualiza s
 | Interés público | Vistas mensuales de Wikipedia (API de Wikimedia) | 1 vez al día |
 | Ciencia | Artículos por año en OpenAlex | 1 vez al día |
 
+**Fecha de las notas de Bing:** Bing a veces da por nueva una nota vieja y su reloj va 8 h atrasado. El radar corrige la hora y, si la dirección de la nota lleva una fecha anterior, usa esa. En `datos/senales.json`, `fuente_fecha` dice si la dirección trae la fecha (`direccion`) o si no se pudo saber (`sin comprobar`).
+
 Con eso se calculan:
 
 - **Impulso** = 30 % crecimiento de vistas en Wikipedia (3 meses vs. 3 anteriores) + 20 % crecimiento de papers (último año completo vs. el anterior) + 30 % volumen de noticias (14 días) + 20 % aceleración de noticias (7 días vs. las 4 semanas previas; se activa con 5 semanas de historia). Todo en percentiles.
@@ -53,6 +55,7 @@ Solo usa la biblioteca estándar de Python (3.10+).
 
 ## Archivos
 
+- `ESTADO.md` — punto de entrada para retomar: estado, último cambio, reglas y pendientes.
 - `tendencias.json` — catálogo: nombre, mitad, familia, impacto, años base, claves de búsqueda, artículos de Wikipedia, consulta de OpenAlex. **Aquí se agregan o ajustan tendencias.**
 - `fuentes.json` — feeds RSS, medios de referencia y medios excluidos.
 - `radar.py` (orquesta), `fuentes.py` (red), `clasificar.py` (reglas), `metricas.py` (cálculos), `plantilla.html` (página).
@@ -65,4 +68,4 @@ Sin clave, OpenAlex da un presupuesto diario pequeño compartido por IP, que en 
 
 ## Respeto a las fuentes
 
-Se lee robots.txt de cada medio antes de su feed (por eso se omite Logistics Viewpoints) y se espera 1 s entre búsquedas. Los titulares enlazan siempre al medio original.
+Se lee robots.txt de cada medio antes de su feed (por eso se omite Logistics Viewpoints) y se espera 1 s entre búsquedas. Si robots.txt da un error 5xx o no responde, esa fuente no se lee en esa corrida (norma RFC 9309). Los titulares enlazan siempre al medio original.

@@ -73,8 +73,8 @@ def guardar(nombre: str, obj, compacto: bool = False):
 def recolectar_rss(feeds: list[dict], estado_fuentes: dict) -> list[dict]:
     def uno(feed):
         try:
-            if not F.permitido(feed["url"]):
-                return feed, [], "robots.txt no lo permite"
+            if motivo := F.motivo_robots(feed["url"]):
+                return feed, [], motivo
             items = F.leer_feed(feed)
             return feed, items, None
         except Exception as e:  # una fuente caída no detiene el radar
@@ -102,9 +102,9 @@ def recolectar_rss(feeds: list[dict], estado_fuentes: dict) -> list[dict]:
 
 def recolectar_bing(tendencias: list[dict], estado_fuentes: dict, nivel1: list[str]) -> list[dict]:
     ef = estado_fuentes.setdefault("Bing News (búsqueda por tendencia)", {"tipo": "busqueda"})
-    if not F.permitido(F.BING + "test"):
-        ef["error"] = "robots.txt no lo permite"
-        log("  ✗ Bing News: robots.txt no lo permite; se omite")
+    if motivo := F.motivo_robots(F.BING + "test"):
+        ef["error"] = motivo
+        log(f"  ✗ Bing News: {motivo}; se omite")
         return []
     nivel1_norm = [n.lower() for n in nivel1]
     out, fallos, total = [], 0, 0
@@ -162,9 +162,11 @@ def agregar_agrupando(lista: list[dict], s: dict) -> bool:
             if CERCANIA.get(s.get("reg"), 2) < CERCANIA.get(e.get("reg"), 2):
                 e["reg"] = s["reg"]
             if s.get("nivel", 3) < e.get("nivel", 3):  # gana el medio de mayor nivel
-                for k in ("id", "t", "u", "f", "d", "r", "i", "nivel", "tipo") if CERCANIA.get(s.get("reg"), 2) <= CERCANIA.get(e.get("reg"), 2) else ():
-                    if k in s:
-                        e[k] = s[k]
+                if CERCANIA.get(s.get("reg"), 2) <= CERCANIA.get(e.get("reg"), 2):
+                    e.pop("fuente_fecha", None)  # respaldaba la fecha que se reemplaza
+                    for k in ("id", "t", "u", "f", "d", "fuente_fecha", "o", "r", "i", "nivel", "tipo"):
+                        if k in s:
+                            e[k] = s[k]
                 if s["f"] in otras:
                     otras.remove(s["f"])
             return False
@@ -189,6 +191,13 @@ def procesar(items: list[dict], cat: dict, conf: dict, estado: dict, senales: di
     nuevos_hoy = vistos_dict.get(hoy, "").split()
     stats = {"leidas": len(items), "nuevas": 0, "repetidas": 0, "excluidas": {}, "sin_tendencia": 0, "viejas": 0}
     limite = ahora - timedelta(days=RETENCION_SENAL)
+
+    # las notas de Bing guardadas antes de este cambio (dic-2026) llevan su fecha sin corregir: se arregla una sola vez
+    for lista in (*por_t.values(), ultimas):
+        for s in lista:
+            if s["o"] == "bing" and "fuente_fecha" not in s:
+                fecha, s["fuente_fecha"] = F.fecha_bing(datetime.fromisoformat(s["d"]), s["u"], ahora)
+                s["d"] = fecha.isoformat(timespec="minutes")
 
     for it in items:
         fecha = it.get("fecha") or ahora
@@ -221,6 +230,8 @@ def procesar(items: list[dict], cat: dict, conf: dict, estado: dict, senales: di
              "nivel": it.get("nivel", 3), "o": it["origen"], "tend": [tid for tid, _ in tend], "n": 1, "reg": reg}
         if not s["i"]:
             s.pop("i")
+        if "fuente_fecha" in it:
+            s["fuente_fecha"] = it["fuente_fecha"]
         dia = fecha.astimezone(timezone.utc).date().isoformat()
         h = C.huella(tn)
         cercanos = [(fecha.astimezone(timezone.utc).date() + timedelta(days=k)).isoformat() for k in range(-3, 4)]
@@ -477,6 +488,8 @@ def limpiar_para_pagina(s: dict, con_tend: bool = False, con_resumen: bool = Fal
     o = {"t": s["t"], "u": s["u"], "f": s["f"], "d": s["d"], "tipo": s.get("tipo", "otro"), "reg": s.get("reg", "mu")}
     if s.get("i"):
         o["i"] = s["i"]
+    if s.get("fuente_fecha"):
+        o["fuente_fecha"] = s["fuente_fecha"]
     if s.get("n", 1) > 1:
         o["n"] = s["n"]
         if s.get("otras"):

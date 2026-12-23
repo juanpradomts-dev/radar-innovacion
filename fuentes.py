@@ -6,6 +6,7 @@ llama decide qué hacer si una fuente cae (el radar conserva lo anterior).
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -59,25 +60,31 @@ def http_json(url: str, **kw):
 
 # ---------------------------------------------------------------- robots.txt
 
-_ROBOTS: dict[str, urllib.robotparser.RobotFileParser | None] = {}
+_ROBOTS: dict[str, urllib.robotparser.RobotFileParser | str | None] = {}
 
 
-def permitido(url: str, ua: str = UA) -> bool:
-    """True si robots.txt del dominio permite leer la URL (si robots no responde, se asume permitido)."""
+def motivo_robots(url: str, ua: str = UA) -> str | None:
+    """None si se puede leer la URL; si no, el motivo. Norma RFC 9309: con un 4xx no hay reglas y se puede leer;
+    con un 5xx o sin respuesta no se sabe qué pide el sitio, así que no se lee."""
     p = urllib.parse.urlsplit(url)
     base = f"{p.scheme}://{p.netloc}"
     if base not in _ROBOTS:
         rp = urllib.robotparser.RobotFileParser()
         try:
-            rp.parse(http_get(base + "/robots.txt", timeout=12, intentos=1).decode("utf-8", "replace").splitlines())
+            rp.parse(http_get(base + "/robots.txt", timeout=12, intentos=2).decode("utf-8-sig", "replace").splitlines())
             _ROBOTS[base] = rp
         except urllib.error.HTTPError as e:
-            # 4xx = no hay robots.txt → todo permitido; 5xx = no se sabe → permitido
-            _ROBOTS[base] = None
-        except Exception:
-            _ROBOTS[base] = None
-    rp = _ROBOTS[base]
-    return True if rp is None else rp.can_fetch(ua.split("/")[0], url)
+            _ROBOTS[base] = None if e.code < 500 else f"robots.txt respondió con error {e.code}"
+        except Exception as e:
+            _ROBOTS[base] = f"robots.txt no respondió ({type(e).__name__})"
+    reglas = _ROBOTS[base]
+    if reglas is None or isinstance(reglas, str):
+        return reglas
+    return None if reglas.can_fetch(ua.split("/")[0], url) else "robots.txt no lo permite"
+
+
+def permitido(url: str, ua: str = UA) -> bool:
+    return motivo_robots(url, ua) is None
 
 
 # ---------------------------------------------------------------- fechas
@@ -100,6 +107,39 @@ def parse_fecha(txt: str | None) -> datetime | None:
         except ValueError:
             continue
     return None
+
+
+# ---------------------------------------------------------------- fecha de las notas de Bing
+
+_DIA_EN_URL = re.compile(r"/(20\d\d)/(\d\d?)/(\d\d?)(?=/|$)|(?<!\d)(20\d\d)-(\d\d)-(\d\d)(?!\d)")
+
+
+def fecha_en_url(url: str) -> datetime | None:
+    """Fecha que lleva la dirección (/2026/12/10/… o …2026-12-10…). No trae hora: se usa el mediodía UTC, que cae el mismo día en Lima."""
+    m = _DIA_EN_URL.search(urllib.parse.urlsplit(url).path)
+    try:
+        return datetime(*(int(x) for x in m.groups() if x), 12, tzinfo=timezone.utc) if m else None
+    except ValueError:  # /2026/13/45/ no es una fecha
+        return None
+
+
+def _de_pacifico_a_utc(d: datetime) -> datetime:
+    """Bing rotula como GMT la hora del Pacífico de EE. UU.: va 8 h atrasada, o 7 h en su horario de verano
+    (del segundo domingo de marzo al primero de noviembre, a las 2:00)."""
+    def domingo(mes: int, n: int) -> datetime:
+        uno = datetime(d.year, mes, 1, 2, tzinfo=timezone.utc)
+        return uno + timedelta(days=(6 - uno.weekday()) % 7 + 7 * (n - 1))
+    return d + timedelta(hours=7 if domingo(3, 2) <= d < domingo(11, 1) else 8)
+
+
+def fecha_bing(publicada: datetime | None, url: str, ahora: datetime) -> tuple[datetime, str]:
+    """Fecha de una nota de Bing y qué la respalda: «direccion» si la dirección la trae, «sin comprobar» si solo lo dice Bing.
+    Bing a veces da por nueva una nota vieja: si la dirección lleva una fecha más de 2 días anterior, manda esa."""
+    bing = min(_de_pacifico_a_utc(publicada), ahora) if publicada else ahora
+    dia = fecha_en_url(url)
+    if not dia or dia > bing + timedelta(days=2):  # no trae fecha, o es la de otra cosa (un evento futuro)
+        return bing, "sin comprobar"
+    return (dia if bing - dia > timedelta(days=2) else bing), "direccion"
 
 
 # ---------------------------------------------------------------- RSS / Atom
@@ -215,10 +255,11 @@ def bing_news(consulta: str, local: bool = False) -> list[dict]:
                 fuente = hijo.text.strip()
             elif etiqueta == "image" and hijo.text:
                 imagen = hijo.text.strip()
-        out.append({"titulo": limpiar_html(titulo, 300), "url": _url_real(link),
-                     "fecha": parse_fecha(it.findtext("pubDate")),
+        url = _url_real(link)
+        fecha, respaldo = fecha_bing(parse_fecha(it.findtext("pubDate")), url, ahora())
+        out.append({"titulo": limpiar_html(titulo, 300), "url": url, "fecha": fecha, "fuente_fecha": respaldo,
                      "resumen": limpiar_html(it.findtext("description") or ""),
-                     "imagen": imagen, "fuente": fuente or urllib.parse.urlsplit(_url_real(link)).netloc.removeprefix("www.")})
+                     "imagen": imagen, "fuente": fuente or urllib.parse.urlsplit(url).netloc.removeprefix("www.")})
     return out
 
 

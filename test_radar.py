@@ -2,6 +2,7 @@
 
     python -m unittest -v test_radar
 """
+import io
 import json
 import math
 import re
@@ -9,8 +10,11 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import urllib.error
+import urllib.parse
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 import clasificar as C
 import fuentes as F
@@ -270,6 +274,190 @@ class Lectura(unittest.TestCase):
     def test_url_real_de_bing(self):
         link = "http://www.bing.com/news/apiclick.aspx?ref=FexRss&aid=&tid=x&url=https%3a%2f%2fwww.reuters.com%2ftech%2fnota&c=1"
         self.assertEqual(F._url_real(link), "https://www.reuters.com/tech/nota")
+
+
+class Robots(unittest.TestCase):
+    """Norma RFC 9309: sin robots.txt (4xx) se puede leer; si el servidor falla (5xx) o no responde, no."""
+
+    def permitido(self, robots, url="https://medio.pe/economia/feed"):
+        """Qué decide el radar cuando robots.txt trae eso (bytes) o falla así (excepción)."""
+        with mock.patch.dict(F._ROBOTS, clear=True), mock.patch.object(F, "http_get", side_effect=[robots]):
+            return F.permitido(url)
+
+    def error(self, codigo):
+        e = urllib.error.HTTPError("https://medio.pe/robots.txt", codigo, "", {}, io.BytesIO())
+        self.addCleanup(e.close)
+        return e
+
+    def recolectar(self, funcion, *args):
+        """Corre una recolección con robots.txt caído (503). Devuelve el estado de las fuentes y lo que se pidió además de robots.txt."""
+        estado, pedidos = {}, []
+
+        def http_get(url, **kw):
+            if url.endswith("/robots.txt"):
+                raise self.error(503)
+            pedidos.append(url)
+            return b"<rss><channel></channel></rss>"
+        with mock.patch.dict(F._ROBOTS, clear=True), mock.patch.object(F, "http_get", http_get), mock.patch.object(radar, "log"):
+            funcion(args[0], estado, *args[1:])
+        return estado, pedidos
+
+    def test_error_del_servidor_no_deja_leer(self):
+        for codigo in (500, 502, 503, 504):
+            self.assertFalse(self.permitido(self.error(codigo)), codigo)
+
+    def test_sin_respuesta_no_deja_leer(self):
+        for fallo in (urllib.error.URLError("no conecta"), TimeoutError("tardó demasiado"), ConnectionResetError("se cortó")):
+            self.assertFalse(self.permitido(fallo), fallo)
+
+    def test_sin_robots_se_puede_leer(self):
+        for codigo in (401, 403, 404, 410):
+            self.assertTrue(self.permitido(self.error(codigo)), codigo)
+
+    def test_se_cumplen_las_reglas_del_sitio(self):
+        reglas = b"User-agent: *\nDisallow: /privado/"
+        self.assertTrue(self.permitido(reglas))
+        self.assertFalse(self.permitido(reglas, "https://medio.pe/privado/feed"))
+
+    def test_marca_invisible_al_inicio(self):
+        """Algunos medios empiezan su robots.txt con la marca BOM; sin quitarla se perdía su primera regla."""
+        self.assertFalse(self.permitido(b"\xef\xbb\xbfUser-agent: *\nDisallow: /privado/", "https://medio.pe/privado/feed"))
+
+    def test_un_feed_con_robots_caido_se_omite_y_se_dice_por_que(self):
+        """No debe figurar como prohibido: que robots.txt falle es otra causa."""
+        estado, pedidos = self.recolectar(radar.recolectar_rss, [{"nombre": "Medio", "url": "https://medio.pe/feed"}])
+        self.assertEqual(pedidos, [])
+        self.assertIn("503", estado["Medio"]["error"])
+
+    def test_bing_con_robots_caido_se_omite_y_se_dice_por_que(self):
+        estado, pedidos = self.recolectar(radar.recolectar_bing, CAT["tendencias"][:1], [])
+        self.assertEqual(pedidos, [])
+        self.assertIn("503", estado["Bing News (búsqueda por tendencia)"]["error"])
+
+
+class FechasDeBing(unittest.TestCase):
+    """Bing rotula como GMT la hora del Pacífico de EE. UU. y a veces da por nueva una nota vieja."""
+
+    AHORA = datetime(2026, 12, 22, 17, tzinfo=timezone.utc)
+    # caso real: nota del 24-feb-2026 que Bing entregó con fecha del 19-dic-2026
+    ORLANDO = ("Driverless ride-hailing service makes its debut in Orlando",
+               "https://mynews13.com/fl/orlando/news/2026/02/24/driverless-ride-hailing-service-makes-its-debut-in-orlando", "Sat, 19 Dec 2026 17:05:00 GMT")
+
+    def setUp(self):
+        self.estado, self.senales = {"inicio": "2026-10-13"}, {}
+
+    def correr(self, *notas):
+        """Una corrida con lo que entrega Bing, desde la búsqueda hasta los conteos. Cada nota es (título, dirección, pubDate)."""
+        rss = "<rss><channel>" + "".join(
+            f"<item><title>{t}</title><link>http://www.bing.com/news/apiclick.aspx?url={urllib.parse.quote(u, safe='')}</link><pubDate>{d}</pubDate></item>"
+            for t, u, d in notas) + "</channel></rss>"
+        with mock.patch.dict(F._ROBOTS, {"https://www.bing.com": None}), mock.patch.object(F, "http_get", return_value=rss.encode()), \
+                mock.patch.object(F, "ahora", return_value=self.AHORA), mock.patch.object(radar, "log"):
+            items = radar.recolectar_bing([{"id": "vehiculos-autonomos", "bing": ["robotaxi"]}], {}, [])
+            return radar.procesar(items, CAT, CONF, self.estado, self.senales, self.AHORA)
+
+    def guardada(self, titulo, url, d, **otros):
+        """Una nota de Bing como quedaba en datos/senales.json antes de este cambio."""
+        return {"id": C.id_senal(url), "t": titulo, "u": url, "f": "Medio", "d": d, "r": "", "tipo": "lanzamiento", "nov": False,
+                "nivel": 3, "o": "bing", "tend": ["vehiculos-autonomos"], "n": 1, "reg": "mu"} | otros
+
+    def notas(self):
+        return self.senales["por_tendencia"].get("vehiculos-autonomos", [])
+
+    def dias_contados(self):
+        return {d: sum(f["vehiculos-autonomos"]) for d, f in self.estado["conteos"].items() if "vehiculos-autonomos" in f}
+
+    def test_fecha_en_la_direccion(self):
+        for direccion, dia in (
+            (self.ORLANDO[1], "2026-02-24"),
+            ("https://medio.pe/economia/2026/1/5", "2026-01-05"),
+            ("https://medio.pe/nota-2026-12-10.html", "2026-12-10"),
+            ("https://medio.pe/2026/12/10-robots-peruanos/", None),     # «10 robots», no el día 10
+            ("https://medio.pe/2026/12/robots-en-lima/", None),         # falta el día
+            ("https://medio.pe/2026/13/45/nota", None),                 # no existe
+            ("https://medio.pe/nota/120-2026-12-1045", None),           # parte de un número
+            ("https://medio.pe/nota/12026-12-10", None),
+            ("https://abc7chicago.com/post/clerk-of-court/20100626/", None),  # número de artículo, no una fecha
+            ("https://medio.pe/nota?desde=2026-12-10", None),           # filtro, no la fecha de la nota
+        ):
+            d = F.fecha_en_url(direccion)
+            self.assertEqual(d and d.date().isoformat(), dia, direccion)
+
+    def test_la_hora_de_bing_es_la_del_pacifico(self):
+        """8 h de atraso, o 7 h en el horario de verano de EE. UU. (del segundo domingo de marzo al primero de noviembre)."""
+        for bing, real in (
+            ("2026-12-19T17:05", "2026-12-20T01:05"), ("2026-10-20T10:00", "2026-10-20T17:00"),
+            ("2026-11-01T01:59", "2026-11-01T08:59"), ("2026-11-01T02:00", "2026-11-01T10:00"),
+            ("2027-03-14T01:59", "2027-03-14T09:59"), ("2027-03-14T03:00", "2027-03-14T10:00"),
+            ("2027-11-07T01:59", "2027-11-07T08:59"), ("2027-11-07T02:00", "2027-11-07T10:00"),
+        ):
+            fecha, _ = F.fecha_bing(datetime.fromisoformat(bing + "+00:00"), "https://medio.pe/nota", datetime(2028, 1, 1, tzinfo=timezone.utc))
+            self.assertEqual(fecha.isoformat(timespec="minutes"), real + "+00:00", bing)
+
+    def test_que_fecha_manda(self):
+        bing, corregida = datetime(2026, 12, 19, 17, 5, tzinfo=timezone.utc), datetime(2026, 12, 20, 1, 5, tzinfo=timezone.utc)
+        dia = lambda mes, d: datetime(2026, mes, d, 12, tzinfo=timezone.utc)
+        for caso, publicada, ruta, esperado in (
+            ("la dirección no dice la fecha", bing, "nota", (corregida, "sin comprobar")),
+            ("la dirección confirma el día: queda la hora de Bing", bing, "2026/12/19/nota", (corregida, "direccion")),
+            ("la dirección dice que es vieja", bing, "2026/02/24/nota", (dia(2, 24), "direccion")),
+            ("la dirección lleva una fecha futura: es de otra cosa", bing, "feria-2026-12-28", (corregida, "sin comprobar")),
+            ("Bing no trae fecha, la dirección sí", None, "2026/12/10/nota", (dia(12, 10), "direccion")),
+            ("nadie dice la fecha", None, "nota", (self.AHORA, "sin comprobar")),
+            ("no queda en el futuro", dia(12, 22), "nota", (self.AHORA, "sin comprobar")),
+        ):
+            self.assertEqual(F.fecha_bing(publicada, "https://medio.pe/" + ruta, self.AHORA), esperado, caso)
+
+    def test_una_nota_vieja_no_entra_como_reciente(self):
+        stats = self.correr(self.ORLANDO)
+        self.assertEqual((stats["nuevas"], stats["viejas"]), (0, 1))
+        self.assertEqual((self.notas(), self.senales["ultimas"], self.dias_contados()), ([], [], {}))
+
+    def test_una_nota_vieja_ya_guardada_sale(self):
+        otra = self.guardada("Waymo expands robotaxi service to Miami", "https://medio.pe/waymo", "2026-12-20T10:00+00:00")
+        falsa = self.guardada(*self.ORLANDO[:2], "2026-12-19T17:05+00:00")
+        self.senales = {"por_tendencia": {"vehiculos-autonomos": [dict(falsa), dict(otra)]}, "ultimas": [dict(falsa), dict(otra)]}
+        self.correr()
+        self.assertEqual([[s["t"] for s in lista] for lista in (self.notas(), self.senales["ultimas"])], [[otra["t"]]] * 2)
+
+    def test_las_guardadas_de_bing_se_corrigen_una_sola_vez(self):
+        self.senales = {"por_tendencia": {"vehiculos-autonomos": [
+            self.guardada("Waymo expands robotaxi service to Miami", "https://medio.pe/waymo", "2026-12-20T10:00+00:00"),
+            self.guardada("Baidu brings its robotaxi fleet to Dubai", "https://medio.pe/baidu", "2026-12-19T10:00+00:00", o="rss")]}}
+        for _ in range(2):
+            self.correr()
+            self.assertEqual({s["u"]: (s["d"], s.get("fuente_fecha")) for s in self.notas()},
+                             {"https://medio.pe/waymo": ("2026-12-20T18:00+00:00", "sin comprobar"), "https://medio.pe/baidu": ("2026-12-19T10:00+00:00", None)})
+
+    def test_cuenta_en_su_dia(self):
+        """Las 20:30 del 21 en el Pacífico ya son del 22 en GMT. La corrida siguiente no la vuelve a mover."""
+        for _ in range(2):
+            self.correr(("Waymo expands robotaxi service to Miami", "https://medio.pe/waymo", "Mon, 21 Dec 2026 20:30:00 GMT"))
+            self.assertEqual([s["d"] for s in self.notas()], ["2026-12-22T04:30+00:00"])
+            self.assertEqual(self.dias_contados(), {"2026-12-22": 1})
+
+    def test_la_marca_llega_a_los_datos_y_a_la_pagina(self):
+        """Solo las notas de Bing la llevan: la fecha de un RSS la pone el propio medio."""
+        radar.procesar([{"titulo": "Baidu brings its robotaxi fleet to Dubai", "url": "https://medio.pe/baidu", "fecha": self.AHORA, "resumen": "",
+                         "imagen": None, "fuente": "Medio", "origen": "rss", "nivel": 2}], CAT, CONF, self.estado, self.senales, self.AHORA)
+        self.correr(("Waymo launches robotaxi service in Miami", "https://medio.pe/waymo", "Mon, 21 Dec 2026 10:00:00 GMT"),
+                    ("Zoox opens driverless taxi rides in Austin", "https://medio.pe/2026/12/20/zoox", "Sun, 20 Dec 2026 10:00:00 GMT"))
+        esperado = {"https://medio.pe/waymo": "sin comprobar", "https://medio.pe/2026/12/20/zoox": "direccion", "https://medio.pe/baidu": None}
+        self.assertEqual({s["u"]: s.get("fuente_fecha") for s in self.notas()}, esperado)
+        pagina = radar.datos_pagina(CAT, self.estado, self.senales, {}, self.AHORA, CONF)
+        ficha = next(t for t in pagina["tendencias"] if t["id"] == "vehiculos-autonomos")
+        for lista in (ficha["senales"], pagina["ultimas"]):
+            self.assertEqual({s["u"]: s.get("fuente_fecha") for s in lista}, esperado)
+
+    def test_la_marca_sigue_a_la_nota_que_gana(self):
+        """Si la misma historia llega de un medio de mayor nivel, su fecha reemplaza a la anterior: la marca y el origen también."""
+        titulo = "Waymo expands robotaxi service to Miami"
+        bing = self.guardada(titulo, "https://medio.pe/a", "2026-12-20T18:00+00:00", fuente_fecha="sin comprobar")
+        rss = self.guardada(titulo, "https://medio.pe/b", "2026-12-21T10:00+00:00", o="rss")
+        for primera, segunda, esperado in ((bing, rss | {"nivel": 1}, ("rss", None)), (rss, bing | {"nivel": 1}, ("bing", "sin comprobar"))):
+            lista = [dict(primera)]
+            radar.agregar_agrupando(lista, dict(segunda))
+            self.assertEqual([(s["u"], s["d"], s["o"], s.get("fuente_fecha")) for s in lista], [(segunda["u"], segunda["d"], *esperado)])
 
 
 class Metricas(unittest.TestCase):
